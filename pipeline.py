@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -102,6 +103,7 @@ def values_match(expected, actual) -> bool:
     if isinstance(expected, str) and isinstance(actual, str):
         return expected.strip().upper() == actual.strip().upper()
     return expected == actual
+
 
 def norm_key(k: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(k).lower())
@@ -264,7 +266,7 @@ Return a strict JSON object with this exact schema:
     )
 
     # ------------------------------------------------------------------
-    # AGENT 2: ARCHITECTURE, TRANSFORMATION & DEVOPS AGENT
+    # AGENT 2 & AGENT 3 (RUN IN PARALLEL FOR SPEED)
     # ------------------------------------------------------------------
     transform_prompt = f"""
 You are a Senior Legacy-to-Go Transformation & Cloud-Native Modernization Agent.
@@ -303,19 +305,7 @@ Return a strict JSON object with this exact schema:
   ]
 }}
 """
-    transformed, _ = call_llm_json(client, transform_prompt)
-    go_code = transformed["go_code"]
-    agent_logs.append(
-        {
-            "agent": "Transformation & Dependency Agent",
-            "status": "COMPLETED",
-            "detail": "Generated Go microservice, SQL schema migration, Dockerfile, and CI/CD pipeline.",
-        }
-    )
 
-    # ------------------------------------------------------------------
-    # AGENT 3: EQUIVALENCE TEST GENERATION AGENT
-    # ------------------------------------------------------------------
     test_prompt = f"""
 You are a Differential Equivalence Test Generation Agent.
 Using the legacy {language} program as the exact mathematical oracle, generate 8 thorough characterization and boundary test cases.
@@ -344,13 +334,27 @@ Return a strict JSON object with this exact schema:
   ]
 }}
 """
-    test_suite_data, _ = call_llm_json(client, test_prompt)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_transform = pool.submit(call_llm_json, client, transform_prompt)
+        f_tests = pool.submit(call_llm_json, client, test_prompt)
+        transformed, _ = f_transform.result()
+        test_suite_data, _ = f_tests.result()
+
+    go_code = transformed["go_code"]
     test_cases = test_suite_data.get("test_cases", [])
+    agent_logs.append(
+        {
+            "agent": "Transformation & Dependency Agent",
+            "status": "COMPLETED",
+            "detail": "Generated Go microservice, SQL schema migration, Dockerfile, and CI/CD pipeline (parallel execution).",
+        }
+    )
     agent_logs.append(
         {
             "agent": "Test Generation Agent",
             "status": "COMPLETED",
-            "detail": f"Generated {len(test_cases)} characterization & boundary equivalence test cases.",
+            "detail": f"Generated {len(test_cases)} characterization & boundary equivalence test cases (parallel execution).",
         }
     )
 
@@ -392,7 +396,6 @@ Return a strict JSON object with this exact schema:
             )
             break
 
-        # Invoke Self-Healing Agent
         healing_attempts += 1
         failure_context = (
             f"GO COMPILER ERROR:\n{build_log}"
