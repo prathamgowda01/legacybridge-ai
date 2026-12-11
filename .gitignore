@@ -1,0 +1,5 @@
+.env
+__pycache__/
+generated_output/
+audit_trail.db
+*.pyc
