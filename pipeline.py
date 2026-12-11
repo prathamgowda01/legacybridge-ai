@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -95,6 +97,30 @@ def call_llm_json(client, prompt: str) -> tuple[dict, str]:
                 raise
         time.sleep(2)
     raise RuntimeError(f"All Gemini models failed. Last error: {last_error}")
+
+
+def round2(val) -> float:
+    return float(Decimal(str(float(val))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def apply_deterministic_oracle(oracle_code: str, test_cases: list[dict]) -> bool:
+    if not oracle_code or not test_cases:
+        return False
+    try:
+        ns = {"math": math, "round2": round2}
+        exec(oracle_code, ns)
+        fn = ns.get("evaluate_legacy")
+        if not callable(fn):
+            return False
+        updated = 0
+        for tc in test_cases:
+            computed = fn(dict(tc["input"]))
+            if isinstance(computed, dict) and computed:
+                tc["expected_output"] = computed
+                updated += 1
+        return updated == len(test_cases)
+    except Exception:
+        return False
 
 
 def values_match(expected, actual) -> bool:
@@ -308,7 +334,9 @@ Return a strict JSON object with this exact schema:
 
     test_prompt = f"""
 You are a Differential Equivalence Test Generation Agent.
-Using the legacy {language} program as the exact mathematical oracle, generate 8 thorough characterization and boundary test cases.
+Analyze the legacy {language} program and produce:
+1. `oracle_python`: A pure Python function `def evaluate_legacy(inp):` that faithfully executes the exact {language} formulas line-by-line (no imports needed; `round2(x)` and `math` are already preloaded). It must read keys matching `input_schema` (normalize strings with `.strip().upper()`), apply `round2(...)` to decimal/monetary results, and return a dict with the EXACT field names in `output_schema`.
+2. `test_cases`: 8 thorough test cases covering Normal paths, Exact Threshold Boundaries, Zero values, and Negative/Edge cases, with `input` matching `input_schema` and `expected_output` matching `output_schema`.
 
 SOURCE CODE:
 {numbered_code}
@@ -317,11 +345,9 @@ INPUT SCHEMA: {json.dumps(discovery.get("input_schema", []))}
 OUTPUT SCHEMA: {json.dumps(discovery.get("output_schema", []))}
 BUSINESS RULES: {json.dumps(discovery.get("business_rules", []))}
 
-Carefully compute every single expected output value step-by-step according to the exact {language} logic (round decimal outputs to 2 decimal places).
-Include Normal paths, Exact Threshold Boundaries, Zero values, and Negative/Error edge cases.
-
 Return a strict JSON object with this exact schema:
 {{
+  "oracle_python": "def evaluate_legacy(inp):\\n    ...",
   "test_cases": [
     {{
       "test_id": "TC-001",
@@ -343,6 +369,8 @@ Return a strict JSON object with this exact schema:
 
     go_code = transformed["go_code"]
     test_cases = test_suite_data.get("test_cases", [])
+    oracle_ok = apply_deterministic_oracle(test_suite_data.get("oracle_python", ""), test_cases)
+
     agent_logs.append(
         {
             "agent": "Transformation & Dependency Agent",
@@ -352,9 +380,10 @@ Return a strict JSON object with this exact schema:
     )
     agent_logs.append(
         {
-            "agent": "Test Generation Agent",
+            "agent": "Test Generation & Oracle Agent",
             "status": "COMPLETED",
-            "detail": f"Generated {len(test_cases)} characterization & boundary equivalence test cases (parallel execution).",
+            "detail": f"Generated {len(test_cases)} boundary test cases"
+            + (" and computed exact expected outputs via deterministic reference oracle." if oracle_ok else "."),
         }
     )
 
