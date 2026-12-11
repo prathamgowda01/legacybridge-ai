@@ -128,11 +128,11 @@ def compile_go_service(run_dir: Path, go_code: str) -> tuple[bool, str, Path]:
     bin_path = (run_dir / bin_name).resolve()
 
     proc = subprocess.run(
-        ["go", "build", "-o", str(bin_path), "main.go"],
+        ["go", "build", "-p", "1", "-o", str(bin_path), "main.go"],
         cwd=str(run_dir),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     if proc.returncode != 0:
         return False, (proc.stderr or proc.stdout).strip(), bin_path
