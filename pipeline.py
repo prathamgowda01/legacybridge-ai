@@ -52,6 +52,7 @@ def init_db():
 
 init_db()
 
+_key_counter = 0
 
 def get_client():
     raw = os.getenv("GEMINI_API_KEY", "").strip()
