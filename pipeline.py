@@ -54,10 +54,11 @@ init_db()
 
 
 def get_client():
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or api_key == "PASTE_YOUR_KEY_HERE":
-        raise ValueError("Missing GEMINI_API_KEY in .env file.")
-    return genai.Client(api_key=api_key)
+    raw = os.getenv("GEMINI_API_KEY", "").strip()
+    keys = [k.strip() for k in raw.split(",") if k.strip() and k.strip() != "PASTE_YOUR_KEY_HERE"]
+    if not keys:
+        raise ValueError("Missing GEMINI_API_KEY in environment.")
+    return [genai.Client(api_key=k) for k in keys]
 
 
 def clean_json_text(text: str) -> str:
@@ -68,9 +69,16 @@ def clean_json_text(text: str) -> str:
     return text.strip()
 
 
-def call_llm_json(client, prompt: str) -> tuple[dict, str]:
+def call_llm_json(clients, prompt: str) -> tuple[dict, str]:
+    global _key_counter
+    if not isinstance(clients, list):
+        clients = [clients]
+    start = _key_counter % len(clients)
+    _key_counter += 1
+    ordered_clients = clients[start:] + clients[:start]
+
     last_error = None
-    for attempt in range(2):
+    for client in ordered_clients:
         for model_name in MODEL_CANDIDATES:
             try:
                 response = client.models.generate_content(
@@ -95,8 +103,7 @@ def call_llm_json(client, prompt: str) -> tuple[dict, str]:
                 ]):
                     continue
                 raise
-        time.sleep(2)
-    raise RuntimeError(f"All Gemini models failed. Last error: {last_error}")
+    raise RuntimeError(f"All Gemini keys/models failed. Last error: {last_error}")
 
 
 def round2(val) -> float:
